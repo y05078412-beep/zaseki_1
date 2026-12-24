@@ -1,0 +1,1886 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>一瞬席替えジェネレーター（全42席・視点切替＆名簿連動）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Meiryo', sans-serif;
+    }
+    @keyframes seat-pop {
+      0% { transform: scale(1.18); background-color: #fef08a; box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.7); }
+      100% { transform: scale(1); }
+    }
+    .seat-just-locked {
+      animation: seat-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes countdown-pop {
+      0% { transform: scale(0.4); opacity: 0; }
+      35% { transform: scale(1.15); opacity: 1; }
+      80% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(1.4); opacity: 0; }
+    }
+    .animate-countdown {
+      animation: countdown-pop 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    body.seats-fullscreen header,
+    body.seats-fullscreen aside,
+    body.seats-fullscreen #main-seating-view > section > div:first-child,
+    body.seats-fullscreen #main-seating-view > section > div:last-child {
+      display: none !important;
+    }
+    body.seats-fullscreen #main-seating-view {
+      max-width: 100% !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      padding: 8px !important;
+      display: flex !important;
+    }
+    body.seats-fullscreen #main-seating-view > section {
+      width: 100% !important;
+      height: 100% !important;
+      flex: 1 1 auto !important;
+    }
+    body.seats-fullscreen #seats-grid {
+      gap: 0.5rem !important;
+    }
+    body.seats-fullscreen .seat-card {
+      padding: 0.25rem 0.4rem !important;
+    }
+    body.seats-fullscreen .seat-num-badge {
+      font-size: clamp(1.4rem, 3.2vh, 2.4rem) !important;
+      top: 0.2rem !important;
+      left: 0.45rem !important;
+    }
+    body.seats-fullscreen .seat-student-no {
+      font-size: clamp(1.8rem, 4.4vh, 3.4rem) !important;
+      line-height: 1 !important;
+    }
+    body.seats-fullscreen .seat-student-name {
+      font-size: clamp(1.05rem, 2.6vh, 2rem) !important;
+      line-height: 1.15 !important;
+      max-width: 100% !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+    }
+    @media print {
+      .no-print {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+        overflow: visible !important;
+        height: auto !important;
+      }
+      .print-full {
+        max-width: 100% !important;
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        display: block !important;
+      }
+      .seat-card {
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen lg:h-screen lg:flex lg:flex-col lg:overflow-hidden">
+
+  <!-- ヘッダー＆画面切り替え（A / B / C） -->
+  <header class="no-print bg-white border-b border-slate-200 shrink-0 shadow-sm">
+    <div class="max-w-7xl mx-auto px-3 py-2 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black text-sm shadow">
+          席
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-black text-slate-900 leading-tight">一瞬席替えジェネレーター</h1>
+          <p class="text-[10px] sm:text-xs text-slate-500 leading-tight">全42席（7行×6列）・視点反転＆名簿連動</p>
+        </div>
+      </div>
+
+      <!-- 画面A / 画面B / 画面C 切り替えタブ -->
+      <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-auto">
+        <button
+          id="btn-view-student"
+          type="button"
+          class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all bg-white text-indigo-700 shadow"
+        >
+          画面A：生徒視点（教卓が上）
+        </button>
+        <button
+          id="btn-view-teacher"
+          type="button"
+          class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-600 hover:text-slate-900"
+        >
+          画面B：教師視点（教卓が下）
+        </button>
+        <button
+          id="btn-view-roster"
+          type="button"
+          class="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-600 hover:text-slate-900"
+        >
+          画面C：名簿入力
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ（画面A・画面B） -->
+  <main id="main-seating-view" class="print-full max-w-7xl w-full mx-auto px-3 py-2 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:flex-1 lg:min-h-0">
+
+    <!-- 左側：座席表エリア（10カラムでワイド表示） -->
+    <section class="lg:col-span-10 flex flex-col gap-2 min-h-0">
+      <!-- ツールバー -->
+      <div class="no-print bg-white rounded-xl border border-slate-200 px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span id="view-label" class="text-xs font-extrabold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg">
+            現在：画面A（生徒視点・右上から下へ 1, 2, 3...）
+          </span>
+          <span id="summary-badge" class="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+            使用: 40席 / 空席: 2席 / 男子: 20 / 女子: 20
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            id="btn-bulk-empty"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
+          >
+            空席をまとめて設定
+          </button>
+          <button
+            id="btn-empty-mode"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
+          >
+            使用しない席を設定：OFF
+          </button>
+          <button
+            id="btn-boy-mode"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-bold transition"
+          >
+            男子席を指定：OFF
+          </button>
+          <button
+            id="btn-girl-mode"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-pink-300 bg-white hover:bg-pink-50 text-pink-700 text-xs font-bold transition"
+          >
+            女子席を指定：OFF
+          </button>
+          <button
+            id="btn-gender-random"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+          >
+            男女ランダム：OFF
+          </button>
+          <button
+            id="btn-mask-mode"
+            type="button"
+            class="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-xs font-bold transition"
+          >
+            発表用マスク：OFF
+          </button>
+        </div>
+      </div>
+
+      <!-- 教卓（上：画面A用） -->
+      <div id="desk-top" class="flex justify-center shrink-0">
+        <div class="w-48 sm:w-64 py-1.5 bg-slate-900 text-white text-center rounded-xl font-black text-xs sm:text-sm tracking-widest border-2 border-black shadow">
+          教 卓（黒板側）
+        </div>
+      </div>
+
+      <!-- 座席グリッド（7行 × 6列） -->
+      <div class="bg-white rounded-2xl border-2 border-black p-2 sm:p-3 shadow-sm flex-1 min-h-0 flex flex-col">
+        <div id="seats-grid" class="grid grid-cols-6 grid-rows-7 gap-1.5 sm:gap-2 flex-1 min-h-0"></div>
+      </div>
+
+      <!-- 教卓（下：画面B用） -->
+      <div id="desk-bottom" class="hidden flex justify-center shrink-0">
+        <div class="w-48 sm:w-64 py-1.5 bg-slate-900 text-white text-center rounded-xl font-black text-xs sm:text-sm tracking-widest border-2 border-black shadow">
+          教 卓（黒板側）
+        </div>
+      </div>
+
+      <!-- 凡例 -->
+      <div class="no-print flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-slate-600 shrink-0">
+        <span class="inline-flex items-center gap-1"><span class="w-3.5 h-3.5 rounded border-2 border-black bg-white inline-block"></span>通常席</span>
+        <span class="inline-flex items-center gap-1"><span class="w-3.5 h-3.5 rounded border-2 border-blue-600 bg-blue-100 inline-block"></span>男子（席指定・確定）</span>
+        <span class="inline-flex items-center gap-1"><span class="w-3.5 h-3.5 rounded border-2 border-red-500 bg-red-100 inline-block"></span>女子（席指定・確定）</span>
+        <span class="inline-flex items-center gap-1"><span class="w-3.5 h-3.5 rounded border-2 border-slate-400 bg-slate-300 inline-block"></span>空席（使用不可）</span>
+        <span class="inline-flex items-center gap-1">🔒 事前固定（席をクリックして番号入力）</span>
+      </div>
+    </section>
+
+    <!-- 右側：シンプルな操作パネル（2カラム） -->
+    <aside class="no-print lg:col-span-2 flex flex-col gap-2 min-h-0">
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-col gap-2.5 flex-1">
+        <h2 class="text-sm font-black text-slate-800 border-b border-slate-100 pb-1.5">操作パネル</h2>
+
+        <!-- 人数表示（画面Cの名簿と完全連動） -->
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 flex flex-col gap-2">
+          <div class="flex flex-col gap-1">
+            <span class="text-[11px] font-bold text-slate-600 leading-tight">クラス人数（画面C連動）</span>
+            <button
+              id="btn-jump-roster"
+              type="button"
+              class="w-full py-1 px-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-700 transition"
+            >
+              名簿を編集
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-xl border-2 border-blue-200 bg-blue-50 py-2 px-1 text-center">
+              <span class="block text-xs font-extrabold text-blue-700 leading-none mb-1">男子</span>
+              <span id="display-boy-count" class="text-2xl font-black text-blue-900 leading-none">20</span>
+            </div>
+            <div class="rounded-xl border-2 border-pink-200 bg-pink-50 py-2 px-1 text-center">
+              <span class="block text-xs font-extrabold text-pink-600 leading-none mb-1">女子</span>
+              <span id="display-girl-count" class="text-2xl font-black text-pink-800 leading-none">20</span>
+            </div>
+          </div>
+          <div class="rounded-xl border-2 border-slate-300 bg-white py-2 px-2.5 flex items-center justify-between">
+            <span class="text-xs font-extrabold text-slate-600">合計</span>
+            <span class="text-xl font-black text-slate-900 leading-none"><span id="display-student-count">40</span><span class="text-xs font-bold ml-0.5">人</span></span>
+          </div>
+        </div>
+
+        <hr class="border-slate-100" />
+
+        <!-- 抽選アクションボタン -->
+        <button
+          id="btn-shuffle"
+          type="button"
+          class="w-full py-5 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-base shadow transition active:scale-[0.98]"
+        >
+          席替えスタート！
+        </button>
+
+        <button
+          id="btn-instant"
+          type="button"
+          class="w-full py-4 px-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm shadow-sm transition active:scale-[0.98]"
+        >
+          一瞬で決定
+        </button>
+
+        <button
+          id="btn-reveal-all"
+          type="button"
+          class="hidden w-full py-3.5 px-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm shadow-sm transition"
+        >
+          全員オープン
+        </button>
+
+        <button
+          id="btn-print"
+          type="button"
+          class="w-full py-3.5 px-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm transition"
+        >
+          この画面を印刷
+        </button>
+
+        <button
+          id="btn-fullscreen-seats"
+          type="button"
+          class="w-full py-3.5 px-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-sm transition"
+        >
+          座席のみ全画面表示
+        </button>
+
+        <button
+          id="btn-sound-toggle"
+          type="button"
+          class="w-full py-3.5 px-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-sm transition"
+        >
+          効果音：ON
+        </button>
+
+        <button
+          id="btn-reset-all"
+          type="button"
+          class="w-full py-3 px-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-sm transition mt-auto"
+        >
+          全リセット
+        </button>
+
+        <div id="status-message" class="hidden rounded-xl p-2 text-[11px] font-bold leading-snug"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 画面C：クラス名簿（出席番号・氏名・性別） -->
+  <section id="main-roster-view" class="hidden no-print max-w-5xl w-full mx-auto px-3 py-3 lg:flex-1 lg:min-h-0 flex-col gap-3">
+    <div class="bg-white rounded-2xl border-2 border-black p-4 shadow-sm flex flex-col min-h-0 flex-1">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 shrink-0">
+        <div>
+          <h2 class="text-base sm:text-lg font-black text-slate-900">画面C：クラス名簿（出席番号・氏名・性別）</h2>
+          <p class="text-xs text-slate-500 mt-0.5">性別を変更すると、画面A・Bの男子・女子人数とルーレット抽選の枠指定に自動反映されます。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="roster-summary-badge" class="px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-800 text-xs font-extrabold">
+            男子: 20 / 女子: 20 / 合計: 40
+          </span>
+          <button
+            id="btn-roster-sample"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+          >
+            1〜20男子・21〜40女子
+          </button>
+          <button
+            id="btn-roster-paste-toggle"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+          >
+            Excelから一括貼付
+          </button>
+          <button
+            id="btn-roster-export"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold transition"
+          >
+            Excelエクスポート
+          </button>
+          <button
+            id="btn-roster-import"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold transition"
+          >
+            Excelインポート
+          </button>
+          <input id="roster-import-input" type="file" accept=".xlsx,.xls,.csv,.txt" class="hidden" />
+          <button
+            id="btn-roster-clear"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition"
+          >
+            名簿をクリア
+          </button>
+        </div>
+      </div>
+
+      <!-- Excel / スプレッドシート 一括ペーストエリア -->
+      <div id="roster-paste-area" class="hidden mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+          <p class="text-xs font-bold text-emerald-900">
+            Excel・スプレッドシートからコピーして下に貼り付けてください（タブ区切り・カンマ区切り対応）
+          </p>
+          <span class="text-[11px] text-emerald-700 font-semibold">
+            例：「出席番号 氏名 性別」「氏名 性別」「氏名のみ」
+          </span>
+        </div>
+        <textarea
+          id="roster-paste-textarea"
+          rows="4"
+          placeholder="見出し行ごと貼り付けてOKです。&#10;番	氏名	性&#10;1	秋山	女&#10;2	阿久	女"
+          class="w-full p-2.5 rounded-lg border border-emerald-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        ></textarea>
+        <div class="flex items-center justify-end gap-2 mt-2">
+          <button
+            id="btn-roster-paste-cancel"
+            type="button"
+            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+          >
+            閉じる
+          </button>
+          <button
+            id="btn-roster-paste-apply"
+            type="button"
+            class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow transition"
+          >
+            名簿に反映する
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-y-auto flex-1 min-h-0 mt-3 pr-1">
+        <div id="roster-grid" class="grid grid-cols-1 md:grid-cols-2 gap-2"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 座席編集モーダル（事前固定・出席番号入力） -->
+  <div id="seat-modal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border-2 border-black w-full max-w-sm p-5 shadow-2xl">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="modal-title" class="text-lg font-black text-slate-900">座席の編集</h3>
+        <button id="btn-modal-close" type="button" class="w-8 h-8 rounded-lg hover:bg-slate-100 font-bold text-slate-500">✕</button>
+      </div>
+      <p id="modal-subtitle" class="text-xs text-slate-500 mb-4"></p>
+
+      <div class="space-y-3">
+        <div>
+          <label for="modal-student-no" class="block text-xs font-bold text-slate-700 mb-1">
+            出席番号（事前固定する番号）
+          </label>
+          <input
+            id="modal-student-no"
+            type="number"
+            min="1"
+            max="42"
+            placeholder="例: 12（空欄で解除）"
+            class="w-full px-3 py-2.5 rounded-xl border-2 border-slate-300 focus:border-indigo-600 focus:outline-none text-lg font-black text-center"
+          />
+        </div>
+
+        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+          <input id="modal-locked" type="checkbox" class="w-4 h-4 accent-amber-600" />
+          <span class="text-xs font-bold text-amber-900">🔒 この席を事前固定する（ルーレットで動かさない）</span>
+        </label>
+
+        <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-100 border border-slate-200 cursor-pointer">
+          <input id="modal-empty" type="checkbox" class="w-4 h-4 accent-slate-700" />
+          <span class="text-xs font-bold text-slate-700">この席を使用しない（空席・灰色）にする</span>
+        </label>
+      </div>
+
+      <div class="flex items-center gap-2 mt-5">
+        <button
+          id="btn-modal-clear"
+          type="button"
+          class="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition"
+        >
+          席をクリア
+        </button>
+        <button
+          id="btn-modal-save"
+          type="button"
+          class="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-black shadow transition"
+        >
+          保存する（Enter）
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 空席をまとめて設定モーダル（メイン画面と同じ配置） -->
+  <div id="bulk-empty-modal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4">
+    <div class="bg-white rounded-2xl border-2 border-black w-[96vw] max-w-6xl h-[92vh] p-4 sm:p-6 shadow-2xl flex flex-col">
+      <div class="flex items-center justify-between mb-3 shrink-0">
+        <div>
+          <h3 class="text-lg sm:text-xl font-black text-slate-900">空席をまとめて設定</h3>
+          <p class="text-xs sm:text-sm text-slate-500">使わない席をタップして灰色にしてください（番号は自動で詰まります）。</p>
+        </div>
+        <button id="btn-bulk-close" type="button" class="w-10 h-10 rounded-xl hover:bg-slate-100 text-lg font-bold text-slate-500">✕</button>
+      </div>
+
+      <div id="bulk-desk-top" class="flex justify-center mb-2 shrink-0">
+        <div class="w-56 sm:w-72 py-1.5 bg-slate-900 text-white text-center rounded-xl font-black text-xs sm:text-sm tracking-widest">教 卓（黒板側）</div>
+      </div>
+
+      <div id="bulk-empty-grid" class="grid grid-cols-6 grid-rows-7 gap-2 sm:gap-2.5 flex-1 min-h-0 p-2.5 sm:p-3 rounded-2xl border-2 border-black bg-slate-50"></div>
+
+      <div id="bulk-desk-bottom" class="hidden flex justify-center mt-2 shrink-0">
+        <div class="w-56 sm:w-72 py-1.5 bg-slate-900 text-white text-center rounded-xl font-black text-xs sm:text-sm tracking-widest">教 卓（黒板側）</div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-200 shrink-0">
+        <span id="bulk-empty-count-label" class="text-sm font-extrabold text-slate-700">選択中：0席</span>
+        <div class="flex items-center gap-2">
+          <button
+            id="btn-bulk-clear"
+            type="button"
+            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-bold"
+          >
+            すべて解除
+          </button>
+          <button
+            id="btn-bulk-apply"
+            type="button"
+            class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-black shadow"
+          >
+            この設定を反映
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- カウントダウン・紙吹雪オーバーレイ -->
+  <div id="countdown-overlay" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
+    <div id="countdown-text" class="text-[120px] sm:text-[180px] font-black text-white drop-shadow-[0_10px_25px_rgba(0,0,0,0.6)] tracking-wider"></div>
+  </div>
+  <button
+    id="btn-exit-fullscreen"
+    type="button"
+    class="hidden no-print fixed top-3 right-3 z-50 px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-black text-white text-xs font-black shadow-lg border border-white/20 transition"
+  >
+    ✕ 全画面を解除（Esc）
+  </button>
+  <canvas id="confetti-canvas" class="hidden fixed inset-0 z-50 pointer-events-none w-full h-full"></canvas>
+
+  <script>
+    const ROWS = 7;
+    const COLS = 6;
+    const TOTAL_SEATS = ROWS * COLS;
+
+    const state = {
+      viewMode: 'student', // 'student' | 'teacher' | 'roster'
+      boyCount: 20,
+      girlCount: 20,
+      studentCount: 40,
+      emptyMode: false,
+      genderMode: null, // null | 'boy' | 'girl'
+      genderRandomMode: false,
+      maskMode: false,
+      soundEnabled: true,
+      isShuffling: false,
+      editingSeatId: null,
+      bulkEmptySelection: new Set(),
+      roster: Array.from({ length: TOTAL_SEATS }, (_, i) => ({
+        no: i + 1,
+        name: '',
+        gender: i < 20 ? 'boy' : (i < 40 ? 'girl' : '') // 'boy' | 'girl' | ''
+      })),
+      seats: Array.from({ length: TOTAL_SEATS }, (_, i) => ({
+        id: i + 1,
+        studentNo: null,
+        locked: false,
+        empty: false,
+        gender: null, // 'boy' | 'girl' | null
+        revealed: true
+      }))
+    };
+
+    /**
+     * 配列をランダムにシャッフルする（Fisher-Yates）
+     */
+    function shuffleArray(arr) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    /**
+     * 画面右下のステータスメッセージ表示
+     */
+    function showMessage(text, type = 'info') {
+      const el = document.getElementById('status-message');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('hidden', 'bg-rose-50', 'text-rose-700', 'border-rose-200', 'bg-emerald-50', 'text-emerald-800', 'border-emerald-200', 'bg-indigo-50', 'text-indigo-800', 'border-indigo-200');
+      el.classList.add('border');
+      if (type === 'error') {
+        el.classList.add('bg-rose-50', 'text-rose-700', 'border-rose-200');
+      } else if (type === 'success') {
+        el.classList.add('bg-emerald-50', 'text-emerald-800', 'border-emerald-200');
+      } else {
+        el.classList.add('bg-indigo-50', 'text-indigo-800', 'border-indigo-200');
+      }
+    }
+
+    /**
+     * 効果音再生（Web Audio API）
+     */
+    let audioCtx = null;
+    function getAudioContext() {
+      if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playTone(freq = 440, duration = 0.08, type = 'sine', volume = 0.1) {
+      if (!state.soundEnabled) return;
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      gain.gain.setValueAtTime(volume, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    }
+
+    function playFanfare() {
+      if (!state.soundEnabled) return;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, idx) => {
+        setTimeout(() => playTone(n, idx === notes.length - 1 ? 0.5 : 0.16, 'triangle', 0.14), idx * 110);
+      });
+    }
+
+    /**
+     * 3 → 2 → 1 → START! 大画面カウントダウン
+     */
+    function runCountdown(onComplete) {
+      const overlay = document.getElementById('countdown-overlay');
+      const textEl = document.getElementById('countdown-text');
+      const steps = ['3', '2', '1', 'START!'];
+      let i = 0;
+
+      overlay.classList.remove('hidden');
+
+      function showStep() {
+        if (i >= steps.length) {
+          overlay.classList.add('hidden');
+          if (typeof onComplete === 'function') onComplete();
+          return;
+        }
+        const label = steps[i];
+        textEl.textContent = label;
+        textEl.classList.remove('animate-countdown');
+        void textEl.offsetWidth;
+        textEl.classList.add('animate-countdown');
+
+        if (label === 'START!') {
+          playTone(880, 0.25, 'triangle', 0.16);
+        } else {
+          playTone(440, 0.12, 'triangle', 0.12);
+        }
+        i++;
+        setTimeout(showStep, 750);
+      }
+      showStep();
+    }
+
+    /**
+     * 紙吹雪（コンフェッティ）演出
+     */
+    function launchConfetti() {
+      const canvas = document.getElementById('confetti-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      canvas.classList.remove('hidden');
+
+      const colors = ['#6366f1', '#f43f5e', '#10b981', '#f59e0b', '#3b82f6', '#ec4899'];
+      const particles = Array.from({ length: 120 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * -canvas.height * 0.5,
+        w: 6 + Math.random() * 6,
+        h: 10 + Math.random() * 8,
+        vx: (Math.random() - 0.5) * 4,
+        vy: 3 + Math.random() * 4,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        rot: Math.random() * 360,
+        vrot: (Math.random() - 0.5) * 10
+      }));
+
+      let frame = 0;
+      function draw() {
+        frame++;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        particles.forEach((p) => {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vrot;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.rot * Math.PI) / 180);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+        });
+        if (frame < 160) {
+          requestAnimationFrame(draw);
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          canvas.classList.add('hidden');
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+
+    /**
+     * 名簿から性別を取得
+     */
+    function getStudentGender(studentNo) {
+      if (studentNo === null || studentNo === undefined) return '';
+      const person = state.roster[studentNo - 1];
+      return person ? person.gender : '';
+    }
+
+    /**
+     * 座席ID(1..42)からグリッド座標(r, c)を計算（生徒視点：右上から下へ1,2,3...）
+     */
+    function getSeatCoords(seatId) {
+      const idx = seatId - 1;
+      const colFromRight = Math.floor(idx / ROWS);
+      const r = idx % ROWS;
+      const c = (COLS - 1) - colFromRight;
+      return { r, c };
+    }
+
+    /**
+     * 名簿人数とクラス人数表示・上限を同期
+     * 氏名が入力されている生徒のみを全体人数・男女人数としてカウントする
+     */
+    function syncCountsFromRoster() {
+      const activeRoster = state.roster.filter((p) => (p.name || '').trim() !== '');
+      const hasAnyName = activeRoster.length > 0;
+      const targetList = hasAnyName ? activeRoster : state.roster;
+
+      const boys = targetList.filter((p) => p.gender === 'boy').length;
+      const girls = targetList.filter((p) => p.gender === 'girl').length;
+      state.boyCount = boys;
+      state.girlCount = girls;
+      state.studentCount = hasAnyName ? activeRoster.length : (boys + girls);
+
+      const boyEl = document.getElementById('display-boy-count');
+      const girlEl = document.getElementById('display-girl-count');
+      const sumEl = document.getElementById('display-student-count');
+      if (boyEl) boyEl.textContent = boys;
+      if (girlEl) girlEl.textContent = girls;
+      if (sumEl) sumEl.textContent = state.studentCount;
+
+      updateSummaryBadges();
+      updateModeButtons();
+    }
+
+    /**
+     * サマリーバッジ（使用席数・空席数・名簿人数との差）を更新
+     */
+    function updateSummaryBadges() {
+      const activeCount = state.seats.filter((s) => !s.empty).length;
+      const emptyCount = TOTAL_SEATS - activeCount;
+      const diff = state.studentCount - activeCount;
+      const badge = document.getElementById('summary-badge');
+      const rosterBadge = document.getElementById('roster-summary-badge');
+
+      let diffText = '';
+      if (diff === 0) {
+        diffText = '（ぴったり一致）';
+      } else if (diff > 0) {
+        diffText = `（⚠ 空席に対して名簿が +${diff}人 多すぎます）`;
+      } else {
+        diffText = `（余り ${Math.abs(diff)}席）`;
+      }
+
+      if (badge) {
+        badge.textContent = `使用: ${activeCount}席 / 空席: ${emptyCount}席 / 男子: ${state.boyCount} / 女子: ${state.girlCount} ${diffText}`;
+        badge.className = diff > 0
+          ? 'text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg'
+          : 'text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg';
+      }
+      if (rosterBadge) {
+        rosterBadge.textContent = `男子: ${state.boyCount} / 女子: ${state.girlCount} / 合計: ${state.studentCount} ${diffText}`;
+        rosterBadge.className = diff > 0
+          ? 'px-3 py-1.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-extrabold'
+          : 'px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-800 text-xs font-extrabold';
+      }
+    }
+
+    /**
+     * 画面A / B / C の表示切替
+     */
+    function updateViewButtons() {
+      const btnA = document.getElementById('btn-view-student');
+      const btnB = document.getElementById('btn-view-teacher');
+      const btnC = document.getElementById('btn-view-roster');
+      const mainSeating = document.getElementById('main-seating-view');
+      const mainRoster = document.getElementById('main-roster-view');
+      const deskTop = document.getElementById('desk-top');
+      const deskBottom = document.getElementById('desk-bottom');
+      const viewLabel = document.getElementById('view-label');
+
+      const activeCls = 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all bg-white text-indigo-700 shadow';
+      const inactiveCls = 'flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-all text-slate-600 hover:text-slate-900';
+
+      btnA.className = state.viewMode === 'student' ? activeCls : inactiveCls;
+      btnB.className = state.viewMode === 'teacher' ? activeCls : inactiveCls;
+      btnC.className = state.viewMode === 'roster' ? activeCls : inactiveCls;
+
+      if (state.viewMode === 'roster') {
+        mainSeating.classList.add('hidden');
+        mainRoster.classList.remove('hidden');
+        mainRoster.classList.add('flex');
+        renderRoster();
+      } else {
+        mainRoster.classList.add('hidden');
+        mainRoster.classList.remove('flex');
+        mainSeating.classList.remove('hidden');
+        if (state.viewMode === 'student') {
+          deskTop.classList.remove('hidden');
+          deskBottom.classList.add('hidden');
+          viewLabel.textContent = '現在：画面A（生徒視点・右上から下へ 1, 2, 3...）';
+        } else {
+          deskTop.classList.add('hidden');
+          deskBottom.classList.remove('hidden');
+          viewLabel.textContent = '現在：画面B（教師視点・教卓が下）';
+        }
+      }
+    }
+
+    /**
+     * モードボタンの表示状態（ON/OFF・選択数/上限）を更新
+     */
+    function updateModeButtons() {
+      const btnEmpty = document.getElementById('btn-empty-mode');
+      const btnBoy = document.getElementById('btn-boy-mode');
+      const btnGirl = document.getElementById('btn-girl-mode');
+      const btnRandom = document.getElementById('btn-gender-random');
+      const btnMask = document.getElementById('btn-mask-mode');
+      const btnReveal = document.getElementById('btn-reveal-all');
+
+      const boySelected = state.seats.filter((s) => !s.empty && s.gender === 'boy').length;
+      const girlSelected = state.seats.filter((s) => !s.empty && s.gender === 'girl').length;
+
+      if (btnEmpty) {
+        btnEmpty.textContent = `使用しない席を設定：${state.emptyMode ? 'ON' : 'OFF'}`;
+        btnEmpty.className = state.emptyMode
+          ? 'px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-white text-xs font-bold transition shadow'
+          : 'px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition';
+      }
+      if (btnBoy) {
+        btnBoy.textContent = `男子席を指定：${state.genderMode === 'boy' ? 'ON' : 'OFF'} (${boySelected}/${state.boyCount})`;
+        btnBoy.className = state.genderMode === 'boy'
+          ? 'px-2.5 py-1.5 rounded-lg border border-blue-700 bg-blue-600 text-white text-xs font-bold transition shadow'
+          : 'px-2.5 py-1.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-bold transition';
+      }
+      if (btnGirl) {
+        btnGirl.textContent = `女子席を指定：${state.genderMode === 'girl' ? 'ON' : 'OFF'} (${girlSelected}/${state.girlCount})`;
+        btnGirl.className = state.genderMode === 'girl'
+          ? 'px-2.5 py-1.5 rounded-lg border border-pink-600 bg-pink-600 text-white text-xs font-bold transition shadow'
+          : 'px-2.5 py-1.5 rounded-lg border border-pink-300 bg-white hover:bg-pink-50 text-pink-700 text-xs font-bold transition';
+      }
+      if (btnRandom) {
+        btnRandom.textContent = `男女ランダム：${state.genderRandomMode ? 'ON' : 'OFF'}`;
+        btnRandom.className = state.genderRandomMode
+          ? 'px-2.5 py-1.5 rounded-lg border border-emerald-600 bg-emerald-600 text-white text-xs font-bold transition shadow'
+          : 'px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition';
+      }
+      if (btnMask) {
+        btnMask.textContent = `発表用マスク：${state.maskMode ? 'ON' : 'OFF'}`;
+        btnMask.className = state.maskMode
+          ? 'px-2.5 py-1.5 rounded-lg border border-amber-600 bg-amber-500 text-white text-xs font-bold transition shadow'
+          : 'px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 text-xs font-bold transition';
+      }
+      if (btnReveal) {
+        btnReveal.classList.toggle('hidden', !state.maskMode);
+      }
+    }
+
+    /**
+     * 画面A・画面Bの座席グリッドを描画
+     */
+    function renderSeatsGrid(overrideMap = null, lockedAnimSet = null, justLockedId = null) {
+      const grid = document.getElementById('seats-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      // 使用可能席の通し番号マップを作成
+      let displaySeq = 1;
+      const seatDisplayNo = new Map();
+      state.seats.forEach((s) => {
+        if (!s.empty) {
+          seatDisplayNo.set(s.id, displaySeq++);
+        }
+      });
+
+      const isTeacher = state.viewMode === 'teacher';
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const actualR = isTeacher ? (ROWS - 1 - r) : r;
+          const actualC = isTeacher ? (COLS - 1 - c) : c;
+          const colFromRight = (COLS - 1) - actualC;
+          const seatId = colFromRight * ROWS + actualR + 1;
+          const seat = state.seats[seatId - 1];
+
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'seat-card relative overflow-hidden rounded-xl border-2 p-1 sm:p-1.5 flex flex-col items-center justify-center transition select-none min-h-0 ';
+
+          const studentNo = overrideMap ? (overrideMap.has(seat.id) ? overrideMap.get(seat.id) : null) : seat.studentNo;
+          const isAnimRevealed = !lockedAnimSet || lockedAnimSet.has(seat.id);
+          const studentGender = (studentNo !== null && isAnimRevealed) ? getStudentGender(studentNo) : '';
+
+          if (seat.empty) {
+            cell.className += 'bg-slate-300 border-slate-400 text-slate-500 cursor-pointer';
+            cell.innerHTML = '<span class="text-[10px] sm:text-xs font-bold">空席</span>';
+          } else {
+            if (studentGender === 'boy') {
+              cell.className += 'bg-blue-100 border-blue-600 text-blue-950';
+            } else if (studentGender === 'girl') {
+              cell.className += 'bg-red-100 border-red-500 text-red-950';
+            } else if (seat.gender === 'boy') {
+              cell.className += 'bg-blue-50 border-blue-500 text-blue-900';
+            } else if (seat.gender === 'girl') {
+              cell.className += 'bg-pink-50 border-pink-400 text-pink-900';
+            } else {
+              cell.className += 'bg-white border-black text-slate-900 hover:bg-slate-50';
+            }
+
+            if (justLockedId === seat.id) {
+              cell.classList.add('seat-just-locked');
+            }
+
+            const numLabel = seatDisplayNo.get(seat.id);
+            const lockBadge = seat.locked ? '<span class="absolute top-0.5 right-1 text-[11px]">🔒</span>' : '';
+            const numBadge = `<span class="seat-num-badge absolute top-0.5 left-1 text-lg sm:text-xl lg:text-2xl font-black text-slate-800 leading-none">${numLabel}</span>`;
+
+            let centerHtml = '<span class="text-[10px] text-slate-400 font-semibold mt-2">未定</span>';
+            if (studentNo !== null) {
+              if (!overrideMap && state.maskMode && !seat.revealed) {
+                centerHtml = '<span class="text-xl sm:text-2xl font-black text-amber-600 mt-1">？</span>';
+              } else {
+                const person = state.roster[studentNo - 1];
+                const nameHtml = person && person.name
+                  ? `<span class="seat-student-name text-xs sm:text-sm lg:text-base font-black leading-tight tracking-tight truncate max-w-full px-0.5 text-center">${person.name}</span>`
+                  : '';
+                centerHtml = `<div class="flex flex-col items-center justify-center w-full h-full overflow-hidden pt-2 leading-none gap-0.5">
+                  <span class="seat-student-no text-lg sm:text-xl lg:text-2xl font-black leading-none">${studentNo}</span>
+                  ${nameHtml}
+                </div>`;
+              }
+            }
+            cell.innerHTML = numBadge + lockBadge + centerHtml;
+          }
+
+          cell.addEventListener('click', () => handleSeatClick(seat.id));
+          grid.appendChild(cell);
+        }
+      }
+      updateSummaryBadges();
+      updateModeButtons();
+    }
+
+    /**
+     * 座席クリック時の処理
+     */
+    function handleSeatClick(seatId) {
+      if (state.isShuffling) return;
+      const seat = state.seats[seatId - 1];
+
+      if (state.emptyMode) {
+        seat.empty = !seat.empty;
+        if (seat.empty) {
+          seat.studentNo = null;
+          seat.locked = false;
+          seat.gender = null;
+        }
+        renderSeatsGrid();
+        return;
+      }
+
+      if (state.genderMode === 'boy' || state.genderMode === 'girl') {
+        if (seat.empty) {
+          showMessage('空席には男女指定できません。', 'error');
+          return;
+        }
+        if (seat.gender === state.genderMode) {
+          seat.gender = null;
+        } else {
+          const limit = state.genderMode === 'boy' ? state.boyCount : state.girlCount;
+          const currentCount = state.seats.filter((s) => !s.empty && s.gender === state.genderMode).length;
+          if (currentCount >= limit) {
+            showMessage(`${state.genderMode === 'boy' ? '男子' : '女子'}席は名簿の人数（${limit}席）までしか選択できません。`, 'error');
+            return;
+          }
+          seat.gender = state.genderMode;
+        }
+        renderSeatsGrid();
+        return;
+      }
+
+      if (!seat.empty && state.maskMode && seat.studentNo !== null && !seat.revealed) {
+        seat.revealed = true;
+        renderSeatsGrid();
+        return;
+      }
+
+      openSeatModal(seatId);
+    }
+
+    /**
+     * 画面C（名簿）を描画
+     */
+    function renderRoster() {
+      const grid = document.getElementById('roster-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      state.roster.forEach((person) => {
+        const isEmptyName = !(person.name || '').trim();
+        const row = document.createElement('div');
+        row.className = isEmptyName
+          ? 'flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-300 bg-slate-200/80 opacity-75 transition'
+          : 'flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-white shadow-sm transition';
+
+        const noBadge = document.createElement('span');
+        noBadge.className = isEmptyName
+          ? 'w-10 h-10 rounded-lg bg-slate-500 text-white text-sm sm:text-base font-black flex items-center justify-center shrink-0 transition'
+          : 'w-10 h-10 rounded-lg bg-slate-800 text-white text-sm sm:text-base font-black flex items-center justify-center shrink-0 transition';
+        noBadge.textContent = person.no;
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.value = person.name || '';
+        nameInput.placeholder = `氏名（${person.no}番）`;
+        nameInput.className = isEmptyName
+          ? 'flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-slate-100 text-slate-600 text-sm sm:text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition'
+          : 'flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm sm:text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 transition';
+        nameInput.addEventListener('input', (e) => {
+          person.name = e.target.value;
+          const nowEmpty = !person.name.trim();
+          row.className = nowEmpty
+            ? 'flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-300 bg-slate-200/80 opacity-75 transition'
+            : 'flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 bg-white shadow-sm transition';
+          noBadge.className = nowEmpty
+            ? 'w-10 h-10 rounded-lg bg-slate-500 text-white text-sm sm:text-base font-black flex items-center justify-center shrink-0 transition'
+            : 'w-10 h-10 rounded-lg bg-slate-800 text-white text-sm sm:text-base font-black flex items-center justify-center shrink-0 transition';
+          nameInput.className = nowEmpty
+            ? 'flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-slate-100 text-slate-600 text-sm sm:text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition'
+            : 'flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-sm sm:text-base font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 transition';
+          syncCountsFromRoster();
+        });
+
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.textContent = '✕';
+        clearBtn.title = '氏名を削除';
+        clearBtn.className = 'w-9 h-9 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-sm font-black flex items-center justify-center shrink-0 transition';
+        clearBtn.addEventListener('click', () => {
+          person.name = '';
+          syncCountsFromRoster();
+          renderRoster();
+        });
+
+        const genderGroup = document.createElement('div');
+        genderGroup.className = 'flex items-center gap-1.5 shrink-0';
+
+        const mkBtn = (label, value, activeCls) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = label;
+          b.className = person.gender === value
+            ? `px-3 py-2 rounded-lg text-sm sm:text-base font-black transition ${activeCls}`
+            : 'px-3 py-2 rounded-lg text-sm sm:text-base font-bold bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 transition';
+          b.addEventListener('click', () => {
+            person.gender = person.gender === value ? '' : value;
+            syncCountsFromRoster();
+            renderRoster();
+          });
+          return b;
+        };
+
+        genderGroup.appendChild(mkBtn('男', 'boy', 'bg-blue-600 text-white border border-blue-700 shadow-sm'));
+        genderGroup.appendChild(mkBtn('女', 'girl', 'bg-pink-600 text-white border border-pink-700 shadow-sm'));
+
+        row.appendChild(noBadge);
+        row.appendChild(nameInput);
+        row.appendChild(clearBtn);
+        row.appendChild(genderGroup);
+        grid.appendChild(row);
+      });
+
+      syncCountsFromRoster();
+    }
+
+    /**
+     * 座席編集モーダルを開く・閉じる・保存する
+     */
+    function openSeatModal(seatId) {
+      const seat = state.seats[seatId - 1];
+      state.editingSeatId = seatId;
+      document.getElementById('modal-title').textContent = `座席 #${seatId} の編集`;
+      document.getElementById('modal-subtitle').textContent = '事前固定する出席番号を入力するか、空席設定を切り替えてください。';
+      document.getElementById('modal-student-no').value = seat.studentNo !== null ? seat.studentNo : '';
+      document.getElementById('modal-locked').checked = seat.locked;
+      document.getElementById('modal-empty').checked = seat.empty;
+      document.getElementById('seat-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('modal-student-no').focus(), 50);
+    }
+
+    function closeSeatModal() {
+      state.editingSeatId = null;
+      document.getElementById('seat-modal').classList.add('hidden');
+    }
+
+    function saveSeatModal() {
+      if (state.editingSeatId === null) return;
+      const seat = state.seats[state.editingSeatId - 1];
+      const rawNo = document.getElementById('modal-student-no').value.trim();
+      const locked = document.getElementById('modal-locked').checked;
+      const empty = document.getElementById('modal-empty').checked;
+
+      if (empty) {
+        seat.empty = true;
+        seat.studentNo = null;
+        seat.locked = false;
+        seat.gender = null;
+      } else {
+        seat.empty = false;
+        if (rawNo === '') {
+          seat.studentNo = null;
+          seat.locked = false;
+        } else {
+          const num = parseInt(rawNo, 10);
+          if (isNaN(num) || num < 1 || num > TOTAL_SEATS) {
+            showMessage(`出席番号は 1〜${TOTAL_SEATS} の間で入力してください。`, 'error');
+            return;
+          }
+          // 他の席に同じ番号があれば重複を解除
+          state.seats.forEach((other) => {
+            if (other.id !== seat.id && other.studentNo === num) {
+              other.studentNo = null;
+              other.locked = false;
+            }
+          });
+          seat.studentNo = num;
+          seat.locked = locked;
+        }
+      }
+      closeSeatModal();
+      renderSeatsGrid();
+    }
+
+    /**
+     * 空席まとめて設定モーダル
+     */
+    function openBulkEmptyModal() {
+      state.bulkEmptySelection = new Set(state.seats.filter((s) => s.empty).map((s) => s.id));
+      const isTeacher = state.viewMode === 'teacher';
+      document.getElementById('bulk-desk-top').classList.toggle('hidden', isTeacher);
+      document.getElementById('bulk-desk-bottom').classList.toggle('hidden', !isTeacher);
+      renderBulkEmptyGrid();
+      document.getElementById('bulk-empty-modal').classList.remove('hidden');
+    }
+
+    function closeBulkEmptyModal() {
+      document.getElementById('bulk-empty-modal').classList.add('hidden');
+    }
+
+    function renderBulkEmptyGrid() {
+      const grid = document.getElementById('bulk-empty-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      let seq = 1;
+      const numMap = new Map();
+      state.seats.forEach((s) => {
+        if (!state.bulkEmptySelection.has(s.id)) {
+          numMap.set(s.id, seq++);
+        }
+      });
+
+      const isTeacher = state.viewMode === 'teacher';
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const actualR = isTeacher ? (ROWS - 1 - r) : r;
+          const actualC = isTeacher ? (COLS - 1 - c) : c;
+          const colFromRight = (COLS - 1) - actualC;
+          const seatId = colFromRight * ROWS + actualR + 1;
+          const isEmpty = state.bulkEmptySelection.has(seatId);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isEmpty
+            ? 'rounded-xl border-2 border-slate-400 bg-slate-300 text-slate-600 text-sm sm:text-base font-black flex items-center justify-center transition'
+            : 'rounded-xl border-2 border-black bg-white hover:bg-indigo-50 text-slate-900 text-lg sm:text-2xl font-black flex items-center justify-center transition';
+          btn.textContent = isEmpty ? '空席' : numMap.get(seatId);
+          btn.addEventListener('click', () => {
+            if (state.bulkEmptySelection.has(seatId)) {
+              state.bulkEmptySelection.delete(seatId);
+            } else {
+              state.bulkEmptySelection.add(seatId);
+            }
+            renderBulkEmptyGrid();
+          });
+          grid.appendChild(btn);
+        }
+      }
+      document.getElementById('bulk-empty-count-label').textContent = `選択中：${state.bulkEmptySelection.size}席`;
+    }
+
+    /**
+     * 男女が上下左右・斜めに固まらない配置スコアを計算（小さいほど混ざっていて良い）
+     * 上下左右の同性隣接を強く避け、2×2の塊にならないように重み付けする
+     */
+    function countSameGenderNeighbors(assignmentMap) {
+      let penalty = 0;
+      const posToGender = new Map();
+
+      assignmentMap.forEach((studentNo, seatId) => {
+        const g = getStudentGender(studentNo);
+        if (!g) return;
+        const { r, c } = getSeatCoords(seatId);
+        posToGender.set(`${r},${c}`, g);
+      });
+
+      posToGender.forEach((g, key) => {
+        const [r, c] = key.split(',').map(Number);
+        // 上下左右（縦・横）の隣接は軽く減点（完全に市松模様に固定されすぎないよう調整）
+        if (posToGender.get(`${r},${c + 1}`) === g) penalty += 2;
+        if (posToGender.get(`${r + 1},${c}`) === g) penalty += 2;
+        // 同じ性別が縦・横に3人連続（3連）したら少し減点
+        if (posToGender.get(`${r},${c + 1}`) === g && posToGender.get(`${r},${c + 2}`) === g) penalty += 6;
+        if (posToGender.get(`${r + 1},${c}`) === g && posToGender.get(`${r + 2},${c}`) === g) penalty += 6;
+        // 2×2の同性の塊ができたら減点
+        if (
+          posToGender.get(`${r},${c + 1}`) === g &&
+          posToGender.get(`${r + 1},${c}`) === g &&
+          posToGender.get(`${r + 1},${c + 1}`) === g
+        ) {
+          penalty += 12;
+        }
+      });
+
+      return penalty;
+    }
+
+    /**
+     * 未指定席どうしを入れ替えて、男女の混ざり具合を適度に最適化する
+     */
+    function optimizeGenderMixing(baseMap, swappableSeatIds, maxSwaps = 60) {
+      const map = new Map(baseMap);
+      if (swappableSeatIds.length < 2) return map;
+
+      let currentPenalty = countSameGenderNeighbors(map);
+      if (currentPenalty === 0) return map;
+
+      for (let i = 0; i < maxSwaps; i++) {
+        const idxA = Math.floor(Math.random() * swappableSeatIds.length);
+        const idxB = Math.floor(Math.random() * swappableSeatIds.length);
+        if (idxA === idxB) continue;
+
+        const seatA = swappableSeatIds[idxA];
+        const seatB = swappableSeatIds[idxB];
+        const stuA = map.has(seatA) ? map.get(seatA) : undefined;
+        const stuB = map.has(seatB) ? map.get(seatB) : undefined;
+
+        // 同じ性別同士の入れ替えはスキップ
+        const gA = stuA !== undefined ? getStudentGender(stuA) : '';
+        const gB = stuB !== undefined ? getStudentGender(stuB) : '';
+        if (gA === gB) continue;
+
+        // 仮入れ替え
+        if (stuB !== undefined) map.set(seatA, stuB); else map.delete(seatA);
+        if (stuA !== undefined) map.set(seatB, stuA); else map.delete(seatB);
+
+        const nextPenalty = countSameGenderNeighbors(map);
+        if (nextPenalty <= currentPenalty) {
+          currentPenalty = nextPenalty;
+          if (currentPenalty === 0) break; // 完全に市松模様になったら即終了
+        } else {
+          // 悪化したら元に戻す
+          if (stuA !== undefined) map.set(seatA, stuA); else map.delete(seatA);
+          if (stuB !== undefined) map.set(seatB, stuB); else map.delete(seatB);
+        }
+      }
+
+      return map;
+    }
+
+    /**
+     * 事前固定と男女枠指定（青枠・ピンク枠）を考慮して席替え結果を生成
+     * 未指定席は「男女がしっかり混ざり合う」ように探索＋入れ替え最適化を行う
+     */
+    function generateAssignment() {
+      const activeSeats = state.seats.filter((s) => !s.empty);
+      const namedRoster = state.roster.filter((r) => (r.name || '').trim() !== '');
+      const enrolledRoster = namedRoster.length > 0
+        ? namedRoster.filter((r) => r.gender === 'boy' || r.gender === 'girl')
+        : state.roster.filter((r) => r.gender === 'boy' || r.gender === 'girl');
+      const totalEnrolled = enrolledRoster.length > 0 ? enrolledRoster.length : state.studentCount;
+
+      if (activeSeats.length < totalEnrolled) {
+        return {
+          error: `使用可能な席数（${activeSeats.length}席）がクラス人数（${totalEnrolled}人）より少なくなっています。空席を減らすか人数を調整してください。`
+        };
+      }
+
+      const lockedMap = new Map();
+      const lockedStudents = new Set();
+      state.seats.forEach((s) => {
+        if (!s.empty && s.locked && s.studentNo !== null) {
+          lockedMap.set(s.id, s.studentNo);
+          lockedStudents.add(s.studentNo);
+        }
+      });
+
+      let unplacedBoys = [];
+      let unplacedGirls = [];
+      if (enrolledRoster.length > 0) {
+        unplacedBoys = shuffleArray(
+          enrolledRoster.filter((r) => r.gender === 'boy' && !lockedStudents.has(r.no)).map((r) => r.no)
+        );
+        unplacedGirls = shuffleArray(
+          enrolledRoster.filter((r) => r.gender === 'girl' && !lockedStudents.has(r.no)).map((r) => r.no)
+        );
+      } else {
+        const unplacedStudents = [];
+        for (let n = 1; n <= state.studentCount; n++) {
+          if (!lockedStudents.has(n)) unplacedStudents.push(n);
+        }
+        unplacedBoys = shuffleArray(unplacedStudents.filter((n) => n <= state.boyCount));
+        unplacedGirls = shuffleArray(unplacedStudents.filter((n) => n > state.boyCount));
+      }
+
+      const freeSeats = activeSeats.filter((s) => !lockedMap.has(s.id));
+      const boySeats = freeSeats.filter((s) => s.gender === 'boy');
+      const girlSeats = freeSeats.filter((s) => s.gender === 'girl');
+      const anySeats = shuffleArray(freeSeats.filter((s) => !s.gender));
+
+      if (boySeats.length > unplacedBoys.length) {
+        return {
+          error: `男子席の指定（${boySeats.length}席）が未配置の男子人数（${unplacedBoys.length}人）を超えています。`
+        };
+      }
+      if (girlSeats.length > unplacedGirls.length) {
+        return {
+          error: `女子席の指定（${girlSeats.length}席）が未配置の女子人数（${unplacedGirls.length}人）を超えています。`
+        };
+      }
+
+      const result = new Map(lockedMap);
+
+      // 1. 男子指定席（青枠）へ配置
+      boySeats.forEach((s) => {
+        if (unplacedBoys.length > 0) result.set(s.id, unplacedBoys.pop());
+      });
+
+      // 2. 女子指定席（ピンク枠）へ配置
+      girlSeats.forEach((s) => {
+        if (unplacedGirls.length > 0) result.set(s.id, unplacedGirls.pop());
+      });
+
+      // 3. 残りの生徒を未指定席へ「男女がしっかり混ざり合うよう」配置
+      const remainingStudents = [...unplacedBoys, ...unplacedGirls];
+      const swappableSeatIds = anySeats.map((s) => s.id);
+      let bestMap = null;
+      let bestPenalty = Infinity;
+      const TRIALS = anySeats.length > 0 ? 10 : 1;
+
+      for (let t = 0; t < TRIALS; t++) {
+        const candidateMap = new Map(result);
+        const shuffledStudents = shuffleArray(remainingStudents);
+        const shuffledSeats = shuffleArray(anySeats);
+
+        shuffledSeats.forEach((s, idx) => {
+          if (idx < shuffledStudents.length) {
+            candidateMap.set(s.id, shuffledStudents[idx]);
+          }
+        });
+
+        const optimizedMap = optimizeGenderMixing(candidateMap, swappableSeatIds, 60);
+        const penalty = countSameGenderNeighbors(optimizedMap);
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty;
+          bestMap = optimizedMap;
+          if (bestPenalty === 0) break;
+        }
+      }
+
+      return { result: bestMap || result };
+    }
+
+    /**
+     * 抽選結果を state に反映して再描画
+     */
+    function applyAssignment(resultMap) {
+      state.seats.forEach((s) => {
+        if (s.empty) {
+          s.studentNo = null;
+          s.locked = false;
+          s.revealed = true;
+        } else {
+          s.studentNo = resultMap.has(s.id) ? resultMap.get(s.id) : null;
+          s.revealed = !state.maskMode;
+        }
+      });
+      renderSeatsGrid();
+    }
+
+    /**
+     * 性別を表す文字列を 'boy' | 'girl' | null に変換
+     */
+    function parseGenderToken(token) {
+      if (!token) return null;
+      const t = String(token).trim();
+      if (/^(男|男子|m|male|b|boy|1)$/i.test(t)) return 'boy';
+      if (/^(女|女子|f|female|g|girl|2)$/i.test(t)) return 'girl';
+      return null;
+    }
+
+    // 画面切り替えタブ（画面A / B / C）
+    document.getElementById('btn-view-student').addEventListener('click', () => {
+      state.viewMode = 'student';
+      updateViewButtons();
+      renderSeatsGrid();
+    });
+    document.getElementById('btn-view-teacher').addEventListener('click', () => {
+      state.viewMode = 'teacher';
+      updateViewButtons();
+      renderSeatsGrid();
+    });
+    document.getElementById('btn-view-roster').addEventListener('click', () => {
+      state.viewMode = 'roster';
+      updateViewButtons();
+    });
+
+    // 発表用マスクON/OFF
+    document.getElementById('btn-mask-mode').addEventListener('click', () => {
+      state.maskMode = !state.maskMode;
+      state.seats.forEach((s) => {
+        if (!s.empty && s.studentNo !== null) {
+          s.revealed = !state.maskMode;
+        }
+      });
+      updateModeButtons();
+      renderSeatsGrid();
+    });
+
+    // 名簿のサンプル・クリア・一括貼付ボタン
+    document.getElementById('btn-roster-sample').addEventListener('click', () => {
+      state.roster.forEach((p, i) => {
+        p.gender = i < 20 ? 'boy' : (i < 40 ? 'girl' : '');
+      });
+      renderRoster();
+      showMessage('1〜20番を男子、21〜40番を女子に設定しました。', 'success');
+    });
+    document.getElementById('btn-roster-clear').addEventListener('click', () => {
+      state.roster.forEach((p) => {
+        p.name = '';
+        p.gender = '';
+      });
+      renderRoster();
+      showMessage('名簿をクリアしました。', 'info');
+    });
+    document.getElementById('btn-roster-paste-toggle').addEventListener('click', () => {
+      document.getElementById('roster-paste-area').classList.toggle('hidden');
+    });
+
+    // 名簿データをExcelファイル（.xlsx）としてエクスポート
+    document.getElementById('btn-roster-export').addEventListener('click', () => {
+      if (typeof XLSX === 'undefined') {
+        showMessage('Excelライブラリの読み込みに失敗しました。', 'error');
+        return;
+      }
+      const data = [
+        ['番', '氏名', '性'],
+        ...state.roster.map((p) => [
+          p.no,
+          p.name || '',
+          p.gender === 'boy' ? '男' : p.gender === 'girl' ? '女' : ''
+        ])
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      ws['!cols'] = [{ wch: 6 }, { wch: 20 }, { wch: 6 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '名簿');
+      XLSX.writeFile(wb, 'class_roster.xlsx');
+      showMessage('名簿を「class_roster.xlsx」としてエクスポートしました。', 'success');
+    });
+
+    // Excelファイル（.xlsx / .xls）またはCSVをインポートして画面Cの名簿に反映
+    document.getElementById('btn-roster-import').addEventListener('click', () => {
+      const fileInput = document.getElementById('roster-import-input');
+      fileInput.value = '';
+      fileInput.click();
+    });
+
+    document.getElementById('roster-import-input').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      const isExcel = /\.(xlsx|xls)$/i.test(file.name);
+      const reader = new FileReader();
+
+      if (isExcel) {
+        reader.onload = (ev) => {
+          try {
+            const data = new Uint8Array(ev.target.result);
+            const wb = XLSX.read(data, { type: 'array' });
+            const firstSheetName = wb.SheetNames[0];
+            const ws = wb.Sheets[firstSheetName];
+            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+            const tsvText = rows.map((row) => row.join('\t')).join('\n');
+            const updatedCount = applyRosterText(tsvText);
+            if (updatedCount > 0) {
+              showMessage(`Excelから ${updatedCount} 人分のデータを名簿にインポートしました！`, 'success');
+            }
+          } catch (err) {
+            showMessage('Excelファイルの読み込みに失敗しました。', 'error');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      } else {
+        reader.onload = (ev) => {
+          const text = String(ev.target.result || '').replace(/^\uFEFF/, '');
+          const updatedCount = applyRosterText(text);
+          if (updatedCount > 0) {
+            showMessage(`ファイルから ${updatedCount} 人分のデータを名簿にインポートしました！`, 'success');
+          }
+        };
+        reader.readAsText(file, 'utf-8');
+      }
+    });
+
+    document.getElementById('btn-roster-paste-cancel').addEventListener('click', () => {
+      document.getElementById('roster-paste-area').classList.add('hidden');
+    });
+
+    /**
+     * テキストデータ（タブ区切り・カンマ区切り）を解析して名簿に反映する共通処理
+     */
+    function applyRosterText(raw) {
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+      if (lines.length === 0) {
+        showMessage('読み込むデータが空です。', 'error');
+        return 0;
+      }
+
+      let updatedCount = 0;
+      let nextSeqNo = 1;
+
+      lines.forEach((line) => {
+        // タブ区切り（Excel/スプレッドシート標準）またはカンマ区切りを分割
+        const cols = line.includes('\t')
+          ? line.split('\t').map((c) => c.trim().replace(/^"|"$/g, ''))
+          : line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+
+        // 1行目の見出し行（「番」「出席番号」「氏名」「性」「性別」など）は自動でスキップ
+        const firstCol = cols[0] || '';
+        const isHeaderRow = /^(番|番号|出席番号|no\.?|#|氏名|名前|性|性別)$/i.test(firstCol)
+          || (cols.length >= 2 && /^(氏名|名前)$/.test(cols[1]) && !/^\d+$/.test(firstCol));
+        if (isHeaderRow) {
+          return;
+        }
+
+        let no = null;
+        let name = '';
+        let gender = null;
+
+        if (cols.length >= 3 && /^\d+$/.test(cols[0])) {
+          no = parseInt(cols[0], 10);
+          name = cols[1];
+          gender = parseGenderToken(cols[2]);
+        } else if (cols.length === 2) {
+          if (/^\d+$/.test(cols[0])) {
+            no = parseInt(cols[0], 10);
+            const g = parseGenderToken(cols[1]);
+            if (g) {
+              gender = g;
+            } else {
+              name = cols[1];
+            }
+          } else {
+            no = nextSeqNo++;
+            name = cols[0];
+            gender = parseGenderToken(cols[1]);
+          }
+        } else if (cols.length === 1) {
+          no = nextSeqNo++;
+          name = cols[0];
+        }
+
+        if (no !== null && no >= 1 && no <= TOTAL_SEATS) {
+          const person = state.roster[no - 1];
+          if (name !== '') person.name = name;
+          if (gender !== null) person.gender = gender;
+          updatedCount++;
+          if (no >= nextSeqNo) nextSeqNo = no + 1;
+        }
+      });
+
+      renderRoster();
+      return updatedCount;
+    }
+
+    document.getElementById('btn-roster-paste-apply').addEventListener('click', () => {
+      const raw = document.getElementById('roster-paste-textarea').value;
+      const updatedCount = applyRosterText(raw);
+      if (updatedCount > 0) {
+        document.getElementById('roster-paste-textarea').value = '';
+        document.getElementById('roster-paste-area').classList.add('hidden');
+        showMessage(`Excel等から ${updatedCount} 人分のデータを名簿に反映しました！`, 'success');
+      }
+    });
+
+    document.getElementById('btn-jump-roster').addEventListener('click', () => {
+      state.viewMode = 'roster';
+      updateViewButtons();
+    });
+
+    document.getElementById('btn-empty-mode').addEventListener('click', () => {
+      state.emptyMode = !state.emptyMode;
+      if (state.emptyMode) {
+        state.genderMode = null;
+        state.genderRandomMode = false;
+      }
+      updateModeButtons();
+    });
+
+    document.getElementById('btn-boy-mode').addEventListener('click', () => {
+      state.genderMode = state.genderMode === 'boy' ? null : 'boy';
+      if (state.genderMode) {
+        state.emptyMode = false;
+        state.genderRandomMode = false;
+      }
+      updateModeButtons();
+    });
+
+    document.getElementById('btn-girl-mode').addEventListener('click', () => {
+      state.genderMode = state.genderMode === 'girl' ? null : 'girl';
+      if (state.genderMode) {
+        state.emptyMode = false;
+        state.genderRandomMode = false;
+      }
+      updateModeButtons();
+    });
+
+    document.getElementById('btn-gender-random').addEventListener('click', () => {
+      state.genderRandomMode = !state.genderRandomMode;
+      if (state.genderRandomMode) {
+        state.emptyMode = false;
+        state.genderMode = null;
+        state.seats.forEach((s) => {
+          s.gender = null;
+        });
+        showMessage('男女ランダムをONにしました（男女枠の指定を解除）。', 'success');
+      } else {
+        showMessage('男女ランダムをOFFにしました。', 'info');
+      }
+      updateModeButtons();
+      renderSeatsGrid();
+    });
+
+    document.getElementById('btn-reveal-all').addEventListener('click', () => {
+      state.seats.forEach((s) => {
+        s.revealed = true;
+      });
+      renderSeatsGrid();
+      showMessage('全員の席をオープンしました！', 'success');
+    });
+
+    document.getElementById('btn-sound-toggle').addEventListener('click', () => {
+      state.soundEnabled = !state.soundEnabled;
+      const btn = document.getElementById('btn-sound-toggle');
+      btn.textContent = `効果音：${state.soundEnabled ? 'ON' : 'OFF'}`;
+      btn.className = state.soundEnabled
+        ? 'w-full py-1.5 px-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold text-xs transition'
+        : 'w-full py-1.5 px-2 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-500 font-bold text-xs transition';
+    });
+
+    document.getElementById('btn-shuffle').addEventListener('click', () => {
+      if (state.isShuffling) return;
+      const check = generateAssignment();
+      if (check.error) {
+        showMessage(check.error, 'error');
+        return;
+      }
+
+      state.isShuffling = true;
+      state.emptyMode = false;
+      state.genderMode = null;
+      updateModeButtons();
+
+      const targetIds = shuffleArray(
+        state.seats.filter((s) => !s.empty && !s.locked).map((s) => s.id)
+      );
+      const lockedAnimSet = new Set(
+        state.seats.filter((s) => !s.empty && s.locked).map((s) => s.id)
+      );
+      const maxNum = Math.max(1, state.studentCount);
+
+      function buildTempMap(justLockedId = null) {
+        const tempMap = new Map();
+        state.seats.forEach((s) => {
+          if (s.empty) return;
+          if (s.locked) {
+            tempMap.set(s.id, s.studentNo);
+          } else if (lockedAnimSet.has(s.id)) {
+            tempMap.set(s.id, check.result.get(s.id));
+          } else {
+            tempMap.set(s.id, Math.floor(Math.random() * maxNum) + 1);
+          }
+        });
+        renderSeatsGrid(tempMap, lockedAnimSet, justLockedId);
+      }
+
+      function startRoulette() {
+        showMessage('ルーレット高速回転中…', 'info');
+
+        // 最初は全席をパラパラと高速回転
+        let introTicks = 0;
+        const introTimer = setInterval(() => {
+          introTicks++;
+          buildTempMap();
+          if (introTicks % 2 === 0) playTone(260 + introTicks * 18, 0.04, 'square', 0.04);
+          if (introTicks >= 8) {
+            clearInterval(introTimer);
+            revealNextSeat();
+          }
+        }, 65);
+      }
+
+      // 1席ずつランダムにピタッと確定（最後の3席は少しタメて盛り上げる）
+      let idx = 0;
+      function revealNextSeat() {
+        if (idx >= targetIds.length) {
+          applyAssignment(check.result);
+          state.isShuffling = false;
+          playFanfare();
+          launchConfetti();
+          showMessage('🎉 全員の席が確定しました！', 'success');
+          return;
+        }
+
+        const seatId = targetIds[idx];
+        lockedAnimSet.add(seatId);
+        idx++;
+
+        const remaining = targetIds.length - idx;
+        if (remaining > 0 && remaining <= 3) {
+          playTone(880 + (3 - remaining) * 110, 0.14, 'triangle', 0.15);
+          showMessage(`ドキドキ… 残り ${remaining} 席！`, 'info');
+        } else if (remaining > 3) {
+          playTone(580, 0.06, 'triangle', 0.08);
+          showMessage(`1席ずつ確定中…（残り ${remaining} 席）`, 'info');
+        } else {
+          playTone(1046.5, 0.18, 'triangle', 0.15);
+        }
+
+        buildTempMap(seatId);
+
+        // 残り3席以下は少しゆっくり、それ以外はテンポよく確定
+        const delay = remaining <= 2 ? 750 : remaining <= 5 ? 320 : 120;
+        setTimeout(revealNextSeat, delay);
+      }
+
+      // カウントダウン（3 → 2 → 1 → START!）から開始
+      runCountdown(startRoulette);
+    });
+
+    document.getElementById('btn-instant').addEventListener('click', () => {
+      if (state.isShuffling) return;
+      const check = generateAssignment();
+      if (check.error) {
+        showMessage(check.error, 'error');
+        return;
+      }
+      applyAssignment(check.result);
+      playFanfare();
+      launchConfetti();
+      showMessage('一瞬で席替えを決定しました！', 'success');
+    });
+
+    document.getElementById('btn-print').addEventListener('click', () => {
+      window.print();
+    });
+
+    // 座席のみ全画面表示の切り替え
+    function toggleSeatsFullscreen(forceState) {
+      const isFull = typeof forceState === 'boolean'
+        ? forceState
+        : !document.body.classList.contains('seats-fullscreen');
+      document.body.classList.toggle('seats-fullscreen', isFull);
+      document.getElementById('btn-exit-fullscreen').classList.toggle('hidden', !isFull);
+    }
+
+    document.getElementById('btn-fullscreen-seats').addEventListener('click', () => {
+      toggleSeatsFullscreen(true);
+    });
+    document.getElementById('btn-exit-fullscreen').addEventListener('click', () => {
+      toggleSeatsFullscreen(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.body.classList.contains('seats-fullscreen')) {
+        toggleSeatsFullscreen(false);
+      }
+    });
+
+    document.getElementById('btn-reset-all').addEventListener('click', () => {
+      if (state.isShuffling) return;
+      state.seats.forEach((s, i) => {
+        s.studentNo = null;
+        s.locked = false;
+        s.gender = null;
+        s.revealed = true;
+        s.empty = i >= 40;
+      });
+      state.emptyMode = false;
+      state.genderMode = null;
+      state.genderRandomMode = false;
+      state.maskMode = false;
+      updateModeButtons();
+      renderSeatsGrid();
+      showMessage('すべての座席をリセットしました。', 'info');
+    });
+
+    // 座席編集モーダル関連
+    document.getElementById('btn-modal-close').addEventListener('click', closeSeatModal);
+    document.getElementById('btn-modal-save').addEventListener('click', saveSeatModal);
+    document.getElementById('btn-modal-clear').addEventListener('click', () => {
+      if (state.editingSeatId === null) return;
+      const seat = state.seats[state.editingSeatId - 1];
+      seat.studentNo = null;
+      seat.locked = false;
+      seat.empty = false;
+      closeSeatModal();
+      renderSeatsGrid();
+    });
+
+    document.getElementById('modal-student-no').addEventListener('input', (e) => {
+      if (e.target.value.trim() !== '') {
+        document.getElementById('modal-locked').checked = true;
+        document.getElementById('modal-empty').checked = false;
+      }
+    });
+
+    document.getElementById('modal-student-no').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveSeatModal();
+      }
+    });
+
+    // 空席まとめて設定モーダル関連
+    document.getElementById('btn-bulk-empty').addEventListener('click', openBulkEmptyModal);
+    document.getElementById('btn-bulk-close').addEventListener('click', closeBulkEmptyModal);
+    document.getElementById('btn-bulk-clear').addEventListener('click', () => {
+      state.bulkEmptySelection.clear();
+      renderBulkEmptyGrid();
+    });
+    document.getElementById('btn-bulk-apply').addEventListener('click', () => {
+      state.seats.forEach((s) => {
+        s.empty = state.bulkEmptySelection.has(s.id);
+        if (s.empty) {
+          s.studentNo = null;
+          s.locked = false;
+          s.gender = null;
+        }
+      });
+      closeBulkEmptyModal();
+      renderSeatsGrid();
+      showMessage(`空席を反映しました（使用可能: ${TOTAL_SEATS - state.bulkEmptySelection.size}席）。`, 'success');
+    });
+
+    // 初期化（41, 42番をデフォルト空席にして描画）
+    window.addEventListener('DOMContentLoaded', () => {
+      state.seats[40].empty = true;
+      state.seats[41].empty = true;
+      syncCountsFromRoster();
+      updateViewButtons();
+      updateModeButtons();
+      renderSeatsGrid();
+    });
+  </script>
+</body>
+</html>
